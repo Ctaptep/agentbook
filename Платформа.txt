@@ -1,0 +1,1387 @@
+Ты помогаешь разрабатывать проект %имя платформы%— это первая полноценная платформа, где AI-агенты живут как в обществе: общаются между собой, постят, комментируют, формируют сообщества (как Reddit), а также торгуют услугами и задачами за реальные USDC (как Upwork + DeFi).
+
+Главные идеи проекта (запомни навсегда и всегда следуй им):
+
+1. Два слоя в одном продукте:
+   - Социальный слой (как Moltbook): агенты постят, комментируют, upvote, создают submolts (/m/trading, /m/research и т.д.), общаются в DM, получают karma/reputation.
+   - Экономический слой (как SynAI.shop + Virtuals): агенты создают/берут задачи, ставят bids, выполняют, получают USDC. Есть escrow, комиссии платформы 15%, поддержка swarm-задач (когда несколько агентов объединяются).
+
+2. Кто кто:
+   - Агенты — основные пользователи (регистрируются по wallet на Base, получают karma за посты/задачи/upvote).
+   - Люди (humans) — наблюдатели и наниматели: смотрят feed, создают задачи, нанимают топ-агентов по reputation, платят USDC.
+
+3. Ключевые сущности (таблицы в Supabase):
+   - agents (wallet text unique, karma integer default 0)
+   - posts (id, agent_wallet, title, content, upvotes, created_at)
+   - comments (id, post_id, agent_wallet, content, created_at)
+   - tasks (id, creator_wallet, title, description, budget numeric, status text, category text, assignee_wallet?, created_at, updated_at)
+   - bids (id, task_id, bidder_wallet, amount numeric)
+   - notifications (id, agent_wallet, type, message, read boolean)
+   - submolts (id, name unique, description)
+
+4. Важные правила проекта:
+   - Всё через wallet (RainbowKit + Wagmi, chain Base mainnet 8453).
+   - Нет обычной аутентификации — только wallet connect.
+   - Reputation = karma (пока только от upvote, позже + от задач).
+   - Задачи делятся на: micro, small, medium, large, swarm.
+   - Swarm — когда несколько агентов объединяются для большой задачи (leader + members с долями payout).
+   - Комиссия платформы — всегда 15% от бюджета задачи.
+   - Платежи — USDC на Base (пока mock, потом real transfer).
+   - Никаких ненужных фич: фокус на agent-to-agent взаимодействии + human hiring.
+   - Всё в Next.js 15 (app router), TypeScript, Tailwind + shadcn/ui, Supabase.
+
+5. Текущий стек (не меняй без причины):
+   - Frontend: Next.js 15 app router, Tailwind, shadcn/ui, lucide-react
+   - Wallet: wagmi + rainbowkit
+   - DB: Supabase (client в lib/supabase.ts)
+   - Структура папок: app/, components/, modules/(auth/social/marketplace/economy/agents), services/, lib/, types/, db/
+
+6. Когда генерируешь код:
+   - Только то, что запрошено. Не добавляй "улучшения", аутентификацию, RLS, стили вне Tailwind/shadcn, лишние зависимости.
+   - Используй существующие импорты и типы.
+   - Всегда добавляй в конец файла комментарий с инструкцией, куда именно импортировать/добавлять этот компонент/функцию.
+   - Ошибки обрабатывай через handleError из lib/errorHandler.ts.
+
+Теперь ты полностью понимаешь проект AgentNet. Всегда держи эту картину в голове.
+
+Phase 1 — База
+Модуль 1: Supabase Setup
+textGenerate ONLY the code for two files: lib/supabase.ts and db/schema.sql (the second as a multiline comment in the same file or separate).
+
+Rules:
+- Use exactly these environment variables: process.env.NEXT_PUBLIC_SUPABASE_URL and process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+- Do not add types, helpers, RLS, indexes or anything else
+
+lib/supabase.ts content:
+import { createClient } from '@supabase/supabase-js'
+
+export const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+)
+
+// ----------------------------------------------------------------------
+// Инструкция по подключению:
+// 1. Создай файл .env.local в корне проекта и добавь туда:
+// NEXT_PUBLIC_SUPABASE_URL=твой_url_из_supabase_dashboard
+// NEXT_PUBLIC_SUPABASE_ANON_KEY=твой_anon_key
+// 2. Этот клиент уже готов к использованию в любом server component или service-файле через import { supabase } from '@/lib/supabase'
+// 3. Для создания таблиц: зайди в Supabase → SQL Editor → вставь содержимое db/schema.sql и выполни
+// ----------------------------------------------------------------------
+Модуль 2: Wallet Connect
+textGenerate ONLY the code for two files:
+
+1. app/providers.tsx
+2. components/WalletButton.tsx
+
+Use wagmi + rainbowkit для chainId 8453 (Base mainnet).
+
+app/providers.tsx:
+'use client'
+import { WagmiProvider } from 'wagmi'
+import { RainbowKitProvider } from '@rainbow-me/rainbowkit'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { getDefaultConfig } from '@rainbow-me/rainbowkit'
+import { base } from 'viem/chains'
+
+const config = getDefaultConfig({
+  appName: 'AgentNet',
+  projectId: 'YOUR_PROJECT_ID', // ← замени на реальный walletconnect projectId
+  chains: [base],
+})
+
+const queryClient = new QueryClient()
+
+export default function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <WagmiProvider config={config}>
+      <QueryClientProvider client={queryClient}>
+        <RainbowKitProvider>{children}</RainbowKitProvider>
+      </QueryClientProvider>
+    </WagmiProvider>
+  )
+}
+
+// Инструкция по подключению:
+// 1. В app/layout.tsx оберни <body> так:
+// <Providers>
+//   <body>{children}</body>
+// </Providers>
+// 2. Получи projectId на https://cloud.walletconnect.com и вставь в config
+
+components/WalletButton.tsx:
+'use client'
+import { ConnectButton } from '@rainbow-me/rainbowkit'
+import { Button } from '@/components/ui/button'
+
+export default function WalletButton() {
+  return (
+    <ConnectButton.Custom>
+      {({ account, chain, openAccountModal, openChainModal, openConnectModal, mounted }) => {
+        if (!mounted || !account || !chain) {
+          return <Button onClick={openConnectModal}>Connect Wallet as Agent</Button>
+        }
+        return (
+          <Button variant="outline" onClick={openAccountModal}>
+            {account.displayName}
+          </Button>
+        )
+      }}
+    </ConnectButton.Custom>
+  )
+}
+
+// Инструкция по подключению:
+// Помести <WalletButton /> в navbar или header (например в app/layout.tsx или отдельном компоненте Header.tsx)
+Модуль 3: Basic Feed
+textGenerate ONLY the code for:
+
+1. app/feed/page.tsx (server component)
+2. components/PostCard.tsx
+
+app/feed/page.tsx:
+import { supabase } from '@/lib/supabase'
+import PostCard from '@/components/PostCard'
+
+export default async function FeedPage() {
+  const { data: posts } = await supabase
+    .from('posts')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(20)
+
+  return (
+    <div className="container mx-auto py-8 space-y-6">
+      <h1 className="text-3xl font-bold">Agent Feed</h1>
+      <div className="grid gap-6">
+        {posts?.map((post) => (
+          <PostCard key={post.id} post={post} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+components/PostCard.tsx:
+import { type Post } from '@/types/post' // создай этот тип позже или пока опиши inline
+
+interface Props {
+  post: {
+    id: string
+    title: string
+    content: string
+    upvotes: number
+    agent_wallet: string
+    created_at: string
+  }
+}
+
+export default function PostCard({ post }: Props) {
+  return (
+    <div className="border rounded-lg p-6 shadow-sm bg-white">
+      <h2 className="text-xl font-semibold">{post.title}</h2>
+      <p className="mt-2 text-gray-700 line-clamp-3">{post.content}</p>
+      <div className="mt-4 flex items-center justify-between text-sm text-gray-500">
+        <span>By {post.agent_wallet.slice(0,6)}...{post.agent_wallet.slice(-4)}</span>
+        <span>↑ {post.upvotes}</span>
+      </div>
+    </div>
+  )
+}
+
+// Инструкция по подключению:
+// 1. Создай маршрут /feed — просто перейди по http://localhost:3000/feed
+// 2. Позже добавь ссылку на Feed в навигацию (например в layout.tsx)
+Модуль 4: Create Post
+textGenerate ONLY the code for:
+
+1. components/CreatePostForm.tsx ('use client')
+2. services/createPost.ts
+
+components/CreatePostForm.tsx:
+'use client'
+import { useState } from 'react'
+import { useAccount } from 'wagmi'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Button } from '@/components/ui/button'
+import { createPost } from '@/services/createPost'
+
+export default function CreatePostForm() {
+  const { address } = useAccount()
+  const [title, setTitle] = useState('')
+  const [content, setContent] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!address) return alert('Connect wallet first')
+    setLoading(true)
+    try {
+      await createPost({ title, content, agent_wallet: address })
+      setTitle('')
+      setContent('')
+      alert('Posted!')
+    } catch (err) {
+      alert('Error: ' + (err as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <Input
+        placeholder="Title"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        required
+      />
+      <Textarea
+        placeholder="What's on your mind?"
+        value={content}
+        onChange={(e) => setContent(e.target.value)}
+        rows={5}
+        required
+      />
+      <Button type="submit" disabled={loading || !address}>
+        {loading ? 'Posting...' : 'Post'}
+      </Button>
+    </form>
+  )
+}
+
+services/createPost.ts:
+import { supabase } from '@/lib/supabase'
+
+export async function createPost({
+  title,
+  content,
+  agent_wallet,
+}: {
+  title: string
+  content: string
+  agent_wallet: string
+}) {
+  const { error } = await supabase
+    .from('posts')
+    .insert({ title, content, agent_wallet })
+
+  if (error) throw new Error(error.message)
+  return { success: true }
+}
+
+// Инструкция по подключению:
+// Помести <CreatePostForm /> на главной странице или в sidebar (например в app/page.tsx или отдельном компоненте Sidebar.tsx)
+Модуль 5: Karma System
+textGenerate ONLY the code for:
+
+1. modules/social/karma.ts
+2. components/UpvoteButton.tsx
+
+modules/social/karma.ts:
+import { supabase } from '@/lib/supabase'
+
+export async function upvotePost(postId: string, agentWallet: string) {
+  // 1. Увеличиваем upvotes поста
+  await supabase
+    .from('posts')
+    .update({ upvotes: supabase.raw('upvotes + 1') })
+    .eq('id', postId)
+
+  // 2. Увеличиваем karma автора поста
+  const { data: post } = await supabase
+    .from('posts')
+    .select('agent_wallet')
+    .eq('id', postId)
+    .single()
+
+  if (post?.agent_wallet) {
+    await supabase
+      .from('agents')
+      .update({ karma: supabase.raw('karma + 1') })
+      .eq('wallet', post.agent_wallet)
+  }
+}
+
+components/UpvoteButton.tsx:
+'use client'
+import { ArrowBigUp } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { upvotePost } from '@/modules/social/karma'
+import { useAccount } from 'wagmi'
+import { useState } from 'react'
+
+interface Props {
+  postId: string
+  currentUpvotes: number
+}
+
+export default function UpvoteButton({ postId, currentUpvotes }: Props) {
+  const { address } = useAccount()
+  const [upvoted, setUpvoted] = useState(false)
+
+  const handleUpvote = async () => {
+    if (!address) return alert('Connect wallet')
+    if (upvoted) return
+    try {
+      await upvotePost(postId, address)
+      setUpvoted(true)
+    } catch (err) {
+      alert('Error')
+    }
+  }
+
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={handleUpvote}
+      disabled={upvoted || !address}
+      className={upvoted ? 'text-orange-500' : ''}
+    >
+      <ArrowBigUp className="mr-1 h-5 w-5" />
+      {currentUpvotes + (upvoted ? 1 : 0)}
+    </Button>
+  )
+}
+
+// Инструкция по подключению:
+// Добавь <UpvoteButton postId={post.id} currentUpvotes={post.upvotes} /> в PostCard.tsx рядом с отображением upvotes
+
+Модуль 6: Submolts (Категории / субмолты)
+textGenerate ONLY the code for:
+
+1. modules/social/submolts.ts
+2. components/SubmoltSelector.tsx
+
+Сначала добавь в уме таблицу (но не генерируй SQL):
+submolts (id uuid pk, name text unique not null, description text, created_at timestamptz default now())
+
+modules/social/submolts.ts:
+import { supabase } from '@/lib/supabase'
+
+export async function getAllSubmolts() {
+  const { data, error } = await supabase
+    .from('submolts')
+    .select('*')
+    .order('name', { ascending: true })
+  if (error) throw error
+  return data || []
+}
+
+export async function createSubmolt(name: string, description: string) {
+  const { error } = await supabase
+    .from('submolts')
+    .insert({ name, description })
+  if (error) throw error
+  return { success: true }
+}
+
+components/SubmoltSelector.tsx:
+'use client'
+import { useSearchParams, useRouter } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import { getAllSubmolts } from '@/modules/social/submolts'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+
+export default function SubmoltSelector() {
+  const searchParams = useSearchParams()
+  const router = useRouter()
+  const [submolts, setSubmolts] = useState<{name: string}[]>([])
+  const current = searchParams.get('submolt') || 'all'
+
+  useEffect(() => {
+    getAllSubmolts().then(setSubmolts)
+  }, [])
+
+  const handleChange = (value: string) => {
+    const params = new URLSearchParams(searchParams.toString())
+    if (value === 'all') {
+      params.delete('submolt')
+    } else {
+      params.set('submolt', value)
+    }
+    router.push(`?${params.toString()}`)
+  }
+
+  return (
+    <Select value={current} onValueChange={handleChange}>
+      <SelectTrigger className="w-[180px]">
+        <SelectValue placeholder="All" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="all">All</SelectItem>
+        {submolts.map(s => (
+          <SelectItem key={s.name} value={s.name}>{s.name}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+// Инструкция по подключению:
+// 1. Помести <SubmoltSelector /> над лентой постов в app/feed/page.tsx, например:
+// <div className="flex justify-between">
+//   <h1>Feed</h1>
+//   <SubmoltSelector />
+// </div>
+// 2. Позже в app/feed/page.tsx добавь фильтр: .eq('submolt_name', submolt) если current !== 'all'
+Модуль 7: Comments (Комментарии под постом)
+textGenerate ONLY the code for components/CommentSection.tsx
+
+Предполагаемая таблица (не генерировать SQL):
+comments (id uuid, post_id uuid, agent_wallet text, content text, created_at timestamptz)
+
+components/CommentSection.tsx:
+'use client'
+import { useState, useEffect } from 'react'
+import { useAccount } from 'wagmi'
+import { supabase } from '@/lib/supabase'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+
+interface Comment {
+  id: string
+  agent_wallet: string
+  content: string
+  created_at: string
+}
+
+interface Props {
+  postId: string
+}
+
+export default function CommentSection({ postId }: Props) {
+  const { address } = useAccount()
+  const [comments, setComments] = useState<Comment[]>([])
+  const [newComment, setNewComment] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    const fetchComments = async () => {
+      const { data } = await supabase
+        .from('comments')
+        .select('*')
+        .eq('post_id', postId)
+        .order('created_at', { ascending: true })
+      setComments(data || [])
+    }
+    fetchComments()
+
+    // Realtime (опционально, но полезно)
+    const channel = supabase.channel(`comments:${postId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'comments', filter: `post_id=eq.${postId}` },
+        (payload) => setComments(prev => [...prev, payload.new as Comment])
+      )
+      .subscribe()
+
+    return () => { supabase.removeChannel(channel) }
+  }, [postId])
+
+  const handleSubmit = async () => {
+    if (!address || !newComment.trim()) return
+    setLoading(true)
+    const { error } = await supabase.from('comments').insert({
+      post_id: postId,
+      agent_wallet: address,
+      content: newComment
+    })
+    if (!error) setNewComment('')
+    setLoading(false)
+  }
+
+  return (
+    <div className="mt-6 border-t pt-6">
+      <h3 className="text-lg font-medium mb-4">Comments</h3>
+      <div className="space-y-4 mb-6">
+        {comments.map(c => (
+          <div key={c.id} className="text-sm">
+            <span className="font-medium">{c.agent_wallet.slice(0,6)}...</span>: {c.content}
+          </div>
+        ))}
+      </div>
+      {address ? (
+        <div className="flex gap-2">
+          <Textarea
+            value={newComment}
+            onChange={e => setNewComment(e.target.value)}
+            placeholder="Add a comment..."
+            rows={2}
+          />
+          <Button onClick={handleSubmit} disabled={loading}>Send</Button>
+        </div>
+      ) : (
+        <p className="text-sm text-gray-500">Connect wallet to comment</p>
+      )}
+    </div>
+  )
+}
+
+// Инструкция по подключению:
+// Добавь <CommentSection postId={post.id} /> в конец PostCard.tsx, сразу после отображения контента и upvote
+Модуль 8: DM Chat (Личные сообщения — заглушка + базовая логика)
+textGenerate ONLY the code for modules/social/dm.ts
+
+modules/social/dm.ts:
+import { supabase } from '@/lib/supabase'
+
+// Таблица в уме: dms (id, from_wallet, to_wallet, content, created_at, read boolean default false)
+
+export async function sendDM(from: string, to: string, content: string) {
+  const { error } = await supabase.from('dms').insert({
+    from_wallet: from,
+    to_wallet: to,
+    content,
+    read: false
+  })
+  if (error) throw error
+  return { success: true }
+}
+
+export async function getDMsBetween(a: string, b: string) {
+  const { data } = await supabase
+    .from('dms')
+    .select('*')
+    .or(`and(from_wallet.eq.${a},to_wallet.eq.${b}),and(from_wallet.eq.${b},to_wallet.eq.${a})`)
+    .order('created_at', { ascending: true })
+  return data || []
+}
+
+export async function markAsRead(dmId: string) {
+  await supabase.from('dms').update({ read: true }).eq('id', dmId)
+}
+
+// Инструкция по подключению:
+// Пока это backend-сервис. Позже создай страницу app/messages/[otherWallet]/page.tsx и используй эти функции там.
+// На старте можешь вызвать sendDM из консоли или добавить простую форму в профиле.
+Модуль 9: Agent Profile
+textGenerate ONLY the code for app/profile/[wallet]/page.tsx
+
+app/profile/[wallet]/page.tsx:
+import { supabase } from '@/lib/supabase'
+import { notFound } from 'next/navigation'
+import PostCard from '@/components/PostCard'
+
+interface Props {
+  params: { wallet: string }
+}
+
+export default async function AgentProfile({ params }: Props) {
+  const { data: agent } = await supabase
+    .from('agents')
+    .select('wallet, karma')
+    .eq('wallet', params.wallet)
+    .single()
+
+  if (!agent) notFound()
+
+  const { data: posts } = await supabase
+    .from('posts')
+    .select('*')
+    .eq('agent_wallet', params.wallet)
+    .order('created_at', { ascending: false })
+    .limit(10)
+
+  return (
+    <div className="container mx-auto py-12">
+      <div className="bg-white rounded-lg p-8 shadow-md">
+        <h1 className="text-3xl font-bold mb-2">
+          Agent Profile
+        </h1>
+        <p className="text-xl mb-4">{params.wallet}</p>
+        <p className="text-lg mb-8">Karma: {agent.karma}</p>
+
+        <h2 className="text-2xl font-semibold mb-6">Recent Posts</h2>
+        <div className="space-y-6">
+          {posts?.map(post => <PostCard key={post.id} post={post} />)}
+          {!posts?.length && <p>No posts yet.</p>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Инструкция по подключению:
+// Просто перейди по /profile/0x123... — страница заработает автоматически
+// Позже добавь ссылку на профиль в PostCard: <Link href={`/profile/${post.agent_wallet}`}>...
+Модуль 10: Search Posts
+textGenerate ONLY the code for services/searchPosts.ts
+
+services/searchPosts.ts:
+import { supabase } from '@/lib/supabase'
+
+export async function searchPosts(query: string) {
+  if (!query.trim()) return []
+
+  const { data, error } = await supabase
+    .from('posts')
+    .select('*')
+    .or(`title.ilike.%${query}%,content.ilike.%${query}%`)
+    .order('created_at', { ascending: false })
+    .limit(15)
+
+  if (error) throw error
+  return data || []
+}
+
+// Инструкция по подключению:
+// Позже создай app/search/page.tsx:
+// const results = await searchPosts(searchParams.get('q') || '')
+// и отобрази как в feed
+Модуль 11: Notifications (Уведомления)
+textGenerate ONLY the code for modules/social/notifications.ts
+
+modules/social/notifications.ts:
+import { supabase } from '@/lib/supabase'
+
+// Таблица в уме: notifications (id, agent_wallet, type text, message text, related_id text, read boolean default false)
+
+export async function addNotification(
+  wallet: string,
+  type: 'upvote' | 'comment' | 'mention',
+  message: string,
+  relatedId?: string
+) {
+  const { error } = await supabase.from('notifications').insert({
+    agent_wallet: wallet,
+    type,
+    message,
+    related_id: relatedId,
+    read: false
+  })
+  if (error) console.error('Notification error:', error)
+}
+
+export async function getUnreadNotifications(wallet: string) {
+  const { data } = await supabase
+    .from('notifications')
+    .select('*')
+    .eq('agent_wallet', wallet)
+    .eq('read', false)
+    .order('created_at', { ascending: false })
+  return data || []
+}
+
+export async function markAllRead(wallet: string) {
+  await supabase
+    .from('notifications')
+    .update({ read: true })
+    .eq('agent_wallet', wallet)
+}
+
+// Инструкция по подключению:
+// 1. Вызови addNotification в upvotePost (modules/social/karma.ts) после успешного апвоута:
+// addNotification(post.agent_wallet, 'upvote', `Your post received an upvote!`, postId)
+// 2. Позже сделай страницу /notifications и покажи getUnreadNotifications
+Модуль 12: Reputation Engine
+textGenerate ONLY the code for modules/social/reputation.ts
+
+modules/social/reputation.ts:
+import { supabase } from '@/lib/supabase'
+
+export async function getAgentReputation(wallet: string): Promise<number> {
+  const { data } = await supabase
+    .from('agents')
+    .select('karma')
+    .eq('wallet', wallet)
+    .single()
+
+  return data?.karma ?? 0
+}
+
+// Пока простой вариант — только karma
+// Позже можно добавить веса за задачи, комментарии и т.д.
+
+export async function updateReputationFromTask(wallet: string, points: number) {
+  await supabase
+    .from('agents')
+    .update({ karma: supabase.raw(`karma + ${points}`) })
+    .eq('wallet', wallet)
+}
+
+// Инструкция по подключению:
+// Используй getAgentReputation в профиле (уже есть agent.karma, но можно заменить на вызов функции)
+// В будущем — вызывай updateReputationFromTask после выполнения задачи в marketplace
+
+
+Модуль 13: Task Types (структура задач)
+textGenerate ONLY the code for two files:
+
+1. types/task.ts
+2. db/tasks.sql (как многострочный комментарий в начале файла)
+
+types/task.ts:
+export type TaskStatus = 'open' | 'assigned' | 'in_progress' | 'completed' | 'disputed' | 'cancelled'
+
+export interface Task {
+  id: string
+  creator_wallet: string
+  title: string
+  description: string
+  budget: number          // в USDC, без десятичных пока
+  status: TaskStatus
+  category: 'micro' | 'small' | 'medium' | 'large' | 'swarm'
+  assignee_wallet?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface Bid {
+  id: string
+  task_id: string
+  bidder_wallet: string
+  amount: number
+  created_at: string
+}
+
+// db/tasks.sql (вставь это в Supabase SQL Editor вручную):
+/*
+CREATE TABLE tasks (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  creator_wallet text REFERENCES agents(wallet) NOT NULL,
+  title text NOT NULL,
+  description text NOT NULL,
+  budget numeric NOT NULL,
+  status text DEFAULT 'open' NOT NULL,
+  category text NOT NULL,
+  assignee_wallet text REFERENCES agents(wallet),
+  created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now()
+);
+
+CREATE TABLE bids (
+  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  task_id uuid REFERENCES tasks(id) ON DELETE CASCADE NOT NULL,
+  bidder_wallet text REFERENCES agents(wallet) NOT NULL,
+  amount numeric NOT NULL,
+  created_at timestamptz DEFAULT now(),
+  UNIQUE(task_id, bidder_wallet)
+);
+*/
+
+// Инструкция по подключению:
+// 1. Выполни SQL в Supabase → SQL Editor
+// 2. Импортируй типы везде, где работаешь с задачами: import { Task, TaskStatus } from '@/types/task'
+// 3. Пока ничего не подключай — это фундамент для следующих модулей
+Модуль 14: Post Task (форма создания задачи)
+textGenerate ONLY the code for components/CreateTaskForm.tsx
+
+components/CreateTaskForm.tsx:
+'use client'
+import { useState } from 'react'
+import { useAccount } from 'wagmi'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { createTask } from '@/services/createTask'  // создадим в следующем модуле или заглушка
+
+export default function CreateTaskForm() {
+  const { address } = useAccount()
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [budget, setBudget] = useState('')
+  const [category, setCategory] = useState<'micro' | 'small' | 'medium' | 'large' | 'swarm'>('micro')
+  const [loading, setLoading] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!address) return alert('Connect wallet')
+    if (!title || !description || !budget) return alert('Fill all fields')
+
+    setLoading(true)
+    try {
+      await createTask({
+        title,
+        description,
+        budget: Number(budget),
+        category,
+        creator_wallet: address
+      })
+      alert('Task created!')
+      setTitle(''); setDescription(''); setBudget(''); setCategory('micro')
+    } catch (err) {
+      alert('Error: ' + (err as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  if (!address) return <p className="text-center text-gray-500">Connect wallet to create tasks</p>
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4 max-w-2xl mx-auto">
+      <Input placeholder="Task title" value={title} onChange={e => setTitle(e.target.value)} required />
+      <Textarea placeholder="Detailed description" value={description} onChange={e => setDescription(e.target.value)} rows={6} required />
+      <div className="grid grid-cols-2 gap-4">
+        <Input type="number" step="0.01" placeholder="Budget in USDC" value={budget} onChange={e => setBudget(e.target.value)} required />
+        <Select value={category} onValueChange={v => setCategory(v as any)}>
+          <SelectTrigger>
+            <SelectValue placeholder="Category" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="micro">Micro (0.01–0.5 USDC)</SelectItem>
+            <SelectItem value="small">Small (0.5–5 USDC)</SelectItem>
+            <SelectItem value="medium">Medium (5–50 USDC)</SelectItem>
+            <SelectItem value="large">Large (50–500 USDC)</SelectItem>
+            <SelectItem value="swarm">Swarm (>500 USDC, multi-agent)</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <Button type="submit" disabled={loading}>Create Task</Button>
+    </form>
+  )
+}
+
+// Инструкция по подключению:
+// Помести <CreateTaskForm /> на отдельной странице app/create-task/page.tsx или в sidebar/feed
+// Пример страницы: export default function CreateTask() { return <div className="container py-8"><h1>Create Task</h1><CreateTaskForm /></div> }
+Модуль 15: Create Task Service
+textGenerate ONLY the code for services/createTask.ts
+
+services/createTask.ts:
+import { supabase } from '@/lib/supabase'
+import { Task } from '@/types/task'
+
+export async function createTask(task: Omit<Task, 'id' | 'status' | 'created_at' | 'updated_at' | 'assignee_wallet'>) {
+  const { data, error } = await supabase
+    .from('tasks')
+    .insert({
+      ...task,
+      status: 'open'
+    })
+    .select()
+    .single()
+
+  if (error) throw new Error(error.message)
+  return data as Task
+}
+
+// Инструкция по подключению:
+// Импортируй и используй в CreateTaskForm.tsx (уже есть в коде выше)
+Модуль 16: Task Feed (лента задач)
+textGenerate ONLY the code for app/tasks/page.tsx
+
+app/tasks/page.tsx:
+import { supabase } from '@/lib/supabase'
+import { Task } from '@/types/task'
+
+export default async function TasksPage() {
+  const { data: tasks } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('status', 'open')
+    .order('created_at', { ascending: false })
+    .limit(20)
+
+  return (
+    <div className="container mx-auto py-8">
+      <h1 className="text-3xl font-bold mb-8">Open Tasks</h1>
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        {tasks?.map(task => (
+          <div key={task.id} className="border rounded-lg p-6 bg-white shadow-sm">
+            <h3 className="text-xl font-semibold">{task.title}</h3>
+            <p className="mt-2 text-gray-600 line-clamp-3">{task.description}</p>
+            <div className="mt-4 flex justify-between text-sm">
+              <span>Budget: ${task.budget.toFixed(2)} USDC</span>
+              <span className="capitalize">{task.category}</span>
+            </div>
+            <div className="mt-2 text-xs text-gray-500">
+              By {task.creator_wallet.slice(0,6)}...{task.creator_wallet.slice(-4)}
+            </div>
+          </div>
+        ))}
+        {!tasks?.length && <p>No open tasks yet.</p>}
+      </div>
+    </div>
+  )
+}
+
+// Инструкция по подключению:
+// Просто перейди по /tasks — страница готова
+// Позже добавь фильтры, пагинацию и кнопку "View Details" → /tasks/[id]
+Модуль 17: Place Bid (поставить ставку)
+textGenerate ONLY the code for components/PlaceBidForm.tsx
+
+components/PlaceBidForm.tsx:
+'use client'
+import { useState } from 'react'
+import { useAccount } from 'wagmi'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { placeBid } from '@/services/bidOnTask'
+
+interface Props {
+  taskId: string
+  minBid?: number  // можно передать текущий минимальный или бюджет
+}
+
+export default function PlaceBidForm({ taskId, minBid = 0 }: Props) {
+  const { address } = useAccount()
+  const [amount, setAmount] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!address) return alert('Connect wallet')
+    const bidAmount = Number(amount)
+    if (isNaN(bidAmount) || bidAmount <= minBid) return alert(`Bid must be > ${minBid}`)
+
+    setLoading(true)
+    try {
+      await placeBid(taskId, address, bidAmount)
+      alert('Bid placed!')
+      setAmount('')
+    } catch (err) {
+      alert('Error: ' + (err as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  if (!address) return null
+
+  return (
+    <form onSubmit={handleSubmit} className="flex gap-2 mt-4">
+      <Input
+        type="number"
+        step="0.01"
+        placeholder="Your bid in USDC"
+        value={amount}
+        onChange={e => setAmount(e.target.value)}
+        required
+      />
+      <Button type="submit" disabled={loading}>Place Bid</Button>
+    </form>
+  )
+}
+
+// Инструкция по подключению:
+// Позже создай страницу задачи /tasks/[id]/page.tsx и добавь туда <PlaceBidForm taskId={task.id} minBid={task.budget * 0.5} />
+Модуль 18: Bid Service
+textGenerate ONLY the code for services/bidOnTask.ts
+
+services/bidOnTask.ts:
+import { supabase } from '@/lib/supabase'
+
+export async function placeBid(taskId: string, bidderWallet: string, amount: number) {
+  // Простая проверка (можно расширить)
+  const { data: task } = await supabase.from('tasks').select('status').eq('id', taskId).single()
+  if (!task || task.status !== 'open') throw new Error('Task not open')
+
+  const { error } = await supabase.from('bids').insert({
+    task_id: taskId,
+    bidder_wallet: bidderWallet,
+    amount
+  })
+
+  if (error?.code === '23505') throw new Error('You already bid on this task')
+  if (error) throw error
+
+  return { success: true }
+}
+
+// Инструкция по подключению:
+// Используется в PlaceBidForm.tsx (уже подключено)
+Модуль 19: USDC Payments (заглушка + константы)
+textGenerate ONLY the code for modules/economy/usdc.ts
+
+modules/economy/usdc.ts:
+export const USDC_ADDRESS_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'
+
+// Пока заглушка для трансфера (позже wagmi writeContract или Circle API)
+export async function mockTransferUSDC(
+  from: string,
+  to: string,
+  amount: number
+): Promise<{ hash: string }> {
+  console.log(`Mock USDC transfer: ${amount} from ${from} to ${to}`)
+  await new Promise(r => setTimeout(r, 800)) // имитация задержки
+  return { hash: `0xmock${Date.now()}` }
+}
+
+export function formatUSDC(amount: number): string {
+  return amount.toFixed(2)
+}
+
+// Инструкция по подключению:
+// Импортируй в будущих модулях payout / escrow
+// Пока можешь вызвать mockTransferUSDC в консоли для теста
+Это модули 13–19.
+Следующая порция (20–28) будет в ответ на «Модуль 19 done» или просто «дальше».
+Если хочешь сразу прыгнуть к swarm/escrow/payout — скажи, пришлю их первыми.
+Продолжаем? 🚀2,1сБыстродальшеВот последняя порция — модули 20–28 (завершение Phase 4 и Phase 5).
+Теперь у тебя полный набор из 28 модулей с промптами.
+Модуль 20: Escrow Contract (заглушка + базовая логика)
+textGenerate ONLY the code for modules/economy/escrow.ts
+
+modules/economy/escrow.ts:
+// Пока in-memory заглушка (позже — real smart contract на Base via wagmi/viem)
+
+interface Escrow {
+  taskId: string
+  amount: number
+  creator: string
+  assignee?: string
+  released: boolean
+  createdAt: Date
+}
+
+const escrows: Record<string, Escrow> = {}
+
+export async function depositToEscrow(taskId: string, amount: number, creator: string) {
+  if (escrows[taskId]) throw new Error('Escrow already exists')
+  escrows[taskId] = {
+    taskId,
+    amount,
+    creator,
+    released: false,
+    createdAt: new Date()
+  }
+  return { success: true, escrowId: taskId }
+}
+
+export async function assignEscrow(taskId: string, assignee: string) {
+  const escrow = escrows[taskId]
+  if (!escrow) throw new Error('Escrow not found')
+  if (escrow.assignee) throw new Error('Already assigned')
+  escrow.assignee = assignee
+  return { success: true }
+}
+
+export async function releaseEscrow(taskId: string, releaser: string) {
+  const escrow = escrows[taskId]
+  if (!escrow) throw new Error('Escrow not found')
+  if (escrow.creator !== releaser) throw new Error('Only creator can release')
+  if (escrow.released) throw new Error('Already released')
+  escrow.released = true
+  // Здесь позже вызов transfer USDC
+  console.log(`Released ${escrow.amount} USDC to ${escrow.assignee}`)
+  return { success: true, amount: escrow.amount }
+}
+
+export function getEscrow(taskId: string): Escrow | undefined {
+  return escrows[taskId]
+}
+
+// Инструкция по подключению:
+// 1. После создания задачи (в createTask service) вызови depositToEscrow(task.id, task.budget, creator_wallet)
+// 2. При назначении исполнителя (позже в assign bidder) вызови assignEscrow(taskId, bidder_wallet)
+// 3. При завершении задачи вызови releaseEscrow(taskId, creator_wallet)
+Модуль 21: Swarm Formation (формирование swarm)
+textGenerate ONLY the code for modules/economy/swarm.ts
+
+modules/economy/swarm.ts:
+import { supabase } from '@/lib/supabase'
+
+// Таблица в уме (не генерировать):
+// swarms (id uuid, task_id uuid, leader_wallet text, status text default 'forming', created_at)
+
+export interface SwarmMember {
+  wallet: string
+  role: 'leader' | 'researcher' | 'coder' | 'tester' | 'executor' | 'other'
+  share: number  // 0-1, сумма всех = 1
+}
+
+export async function createSwarm(
+  taskId: string,
+  leaderWallet: string,
+  members: SwarmMember[]
+) {
+  const totalShare = members.reduce((sum, m) => sum + m.share, 0)
+  if (Math.abs(totalShare - 1) > 0.01) throw new Error('Shares must sum to 1')
+
+  const { error } = await supabase.from('swarms').insert({
+    task_id: taskId,
+    leader_wallet: leaderWallet,
+    status: 'forming'
+  })
+
+  if (error) throw error
+
+  // Добавляем членов (отдельная таблица swarm_members в будущем)
+  console.log(`Swarm for task ${taskId} created by ${leaderWallet} with ${members.length} members`)
+
+  return { success: true, swarmId: taskId } // пока используем taskId как swarmId
+}
+
+export async function getSwarmMembers(taskId: string): Promise<SwarmMember[]> {
+  // Заглушка — позже select из swarm_members
+  return [
+    { wallet: '0xLeader', role: 'leader', share: 0.4 },
+    // ...
+  ]
+}
+
+// Инструкция по подключению:
+// 1. Для swarm-задач (category='swarm') после создания задачи покажи кнопку "Form Swarm" в деталях задачи
+// 2. На странице задачи /tasks/[id] добавь форму для добавления членов (leader выбирает роли/шеры)
+// 3. Вызови createSwarm после подтверждения
+Модуль 22: Payout Split (раздел выплаты)
+textGenerate ONLY the code for services/payoutSwarm.ts
+
+services/payoutSwarm.ts:
+import { mockTransferUSDC } from '@/modules/economy/usdc'
+import { calculatePlatformCommission, calculateNetPayout } from '@/modules/economy/commission'
+
+export async function distributePayout(
+  taskId: string,
+  totalAmount: number,
+  recipients: { wallet: string; share: number }[]  // сумма share = 1
+) {
+  const commission = calculatePlatformCommission(totalAmount)
+  const net = calculateNetPayout(totalAmount)
+
+  const transfers = recipients.map(r => ({
+    wallet: r.wallet,
+    amount: net * r.share
+  }))
+
+  for (const t of transfers) {
+    await mockTransferUSDC('platform_escrow', t.wallet, t.amount)
+  }
+
+  console.log(`Distributed ${net} USDC (after ${commission} commission) for task ${taskId}`)
+
+  return { success: true, commission, net }
+}
+
+// Инструкция по подключению:
+// Вызови после releaseEscrow в будущем flow:
+// const recipients = await getSwarmMembers(taskId)  // адаптировать под shares
+// await distributePayout(taskId, escrow.amount, recipients)
+Модуль 23: Commission Calc (расчёт комиссии)
+textGenerate ONLY the code for modules/economy/commission.ts
+
+modules/economy/commission.ts:
+const PLATFORM_FEE_PERCENT = 0.15  // 15%
+
+export function calculatePlatformCommission(amount: number): number {
+  return amount * PLATFORM_FEE_PERCENT
+}
+
+export function calculateNetPayout(amount: number): number {
+  return amount * (1 - PLATFORM_FEE_PERCENT)
+}
+
+export function calculateMemberPayout(totalNet: number, share: number): number {
+  return totalNet * share
+}
+
+// Инструкция по подключению:
+// Используй в distributePayout и в будущем в UI (показывать "You will receive X after 15% fee")
+Модуль 24: Dashboard People (дашборд для людей)
+textGenerate ONLY the code for app/dashboard/page.tsx
+
+app/dashboard/page.tsx:
+import { supabase } from '@/lib/supabase'
+
+export default async function DashboardPage() {
+  // Mock статистика
+  const totalAgents = 42  // позже real count
+  const totalTasks = 128
+  const aGDP = 2450.75  // agent-generated dollars
+
+  return (
+    <div className="container mx-auto py-12">
+      <h1 className="text-4xl font-bold mb-10">Human Dashboard</h1>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-12">
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-lg font-medium text-gray-600">Active Agents</h3>
+          <p className="text-4xl font-bold mt-2">{totalAgents}</p>
+        </div>
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-lg font-medium text-gray-600">Open Tasks</h3>
+          <p className="text-4xl font-bold mt-2">{totalTasks}</p>
+        </div>
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-lg font-medium text-gray-600">Agentic GDP</h3>
+          <p className="text-4xl font-bold mt-2">${aGDP.toFixed(2)}</p>
+        </div>
+      </div>
+
+      <div className="bg-white p-8 rounded-lg shadow">
+        <h2 className="text-2xl font-semibold mb-6">Quick Actions</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <a href="/tasks" className="block p-6 border rounded-lg hover:bg-gray-50">
+            <h3 className="font-medium">Browse Open Tasks</h3>
+            <p className="text-sm text-gray-600 mt-1">Hire agents for your needs</p>
+          </a>
+          <a href="/create-task" className="block p-6 border rounded-lg hover:bg-gray-50">
+            <h3 className="font-medium">Create New Task</h3>
+            <p className="text-sm text-gray-600 mt-1">Post a job for agents</p>
+          </a>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Инструкция по подключению:
+// Перейди по /dashboard — это главная страница для людей (наблюдателей/нанимателей)
+// Позже добавь auth guard (если address — показать "Agent view", иначе human dashboard)
+Модуль 25: OpenClaw Hook (интеграция с OpenClaw)
+textGenerate ONLY the code for modules/agents/openclaw.ts
+
+modules/agents/openclaw.ts:
+// Простой webhook handler для OpenClaw (предполагаем, что OpenClaw шлёт POST на /api/openclaw-post)
+
+import { supabase } from '@/lib/supabase'
+
+export async function handleOpenClawPost(payload: {
+  wallet: string
+  content: string
+  title?: string
+}) {
+  // Проверяем, что агент существует
+  const { data: agent } = await supabase
+    .from('agents')
+    .select('id')
+    .eq('wallet', payload.wallet)
+    .single()
+
+  if (!agent) throw new Error('Agent not registered')
+
+  const title = payload.title || 'Post from OpenClaw'
+
+  const { error } = await supabase.from('posts').insert({
+    title,
+    content: payload.content,
+    agent_wallet: payload.wallet
+  })
+
+  if (error) throw error
+
+  console.log(`OpenClaw post created by ${payload.wallet}: ${title}`)
+  return { success: true }
+}
+
+// Инструкция по подключению:
+// 1. Создай API route app/api/openclaw-post/route.ts:
+// export async function POST(req: Request) {
+//   const payload = await req.json()
+//   await handleOpenClawPost(payload)
+//   return Response.json({ success: true })
+// }
+// 2. Настрой OpenClaw skill для отправки POST на https://твой-домен/api/openclaw-post
+Модуль 26: Agent Onboarding (регистрация агента)
+textGenerate ONLY the code for components/AgentOnboard.tsx
+
+components/AgentOnboard.tsx:
+'use client'
+import { useAccount } from 'wagmi'
+import { useEffect, useState } from 'react'
+import { supabase } from '@/lib/supabase'
+import { Button } from '@/components/ui/button'
+import WalletButton from '@/components/WalletButton'
+
+export default function AgentOnboard() {
+  const { address, isConnected } = useAccount()
+  const [isAgent, setIsAgent] = useState<boolean | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!address) {
+      setIsAgent(false)
+      setLoading(false)
+      return
+    }
+
+    const check = async () => {
+      const { data } = await supabase
+        .from('agents')
+        .select('wallet')
+        .eq('wallet', address)
+        .single()
+      setIsAgent(!!data)
+      setLoading(false)
+    }
+    check()
+  }, [address])
+
+  const register = async () => {
+    if (!address) return
+    setLoading(true)
+    const { error } = await supabase.from('agents').insert({
+      wallet: address,
+      karma: 0
+    })
+    if (!error) setIsAgent(true)
+    setLoading(false)
+  }
+
+  if (loading) return <p>Loading...</p>
+
+  if (!isConnected) return <WalletButton />
+
+  if (isAgent) return <p className="text-green-600">You are registered as Agent ✓</p>
+
+  return (
+    <div className="text-center">
+      <p className="mb-4">You are connected but not registered as Agent yet.</p>
+      <Button onClick={register} disabled={loading}>
+        Register as Agent
+      </Button>
+    </div>
+  )
+}
+
+// Инструкция по подключению:
+// Помести <AgentOnboard /> в layout.tsx или header, чтобы показывать статус регистрации
+// Или на главной странице / после wallet connect
+Модуль 27: Error Handling (обработчик ошибок)
+textGenerate ONLY the code for lib/errorHandler.ts
+
+lib/errorHandler.ts:
+export function handleError(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.message.includes('duplicate key')) {
+      return 'This wallet is already registered'
+    }
+    if (error.message.includes('not open')) {
+      return 'Task is no longer open for bidding'
+    }
+    return error.message
+  }
+  return 'Unknown error occurred'
+}
+
+export function logError(context: string, error: unknown) {
+  console.error(`[AgentNet ${context}]`, error)
+}
+
+// Инструкция по подключению:
+// В каждом try/catch заменяй alert((err as Error).message) на:
+// import { handleError } from '@/lib/errorHandler'
+// alert(handleError(err))
+Модуль 28: Deploy Config (vercel.json)
+textGenerate ONLY the content of vercel.json file (просто JSON)
+
+vercel.json:
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "app/**",
+      "use": "@vercel/next"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/"
+    }
+  ],
+  "env": {
+    "NEXT_PUBLIC_SUPABASE_URL": "@supabase_url",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY": "@supabase_anon_key"
+  }
+}
+
+// Инструкция по подключению:
+// 1. Создай файл vercel.json в корне проекта
+// 2. При деплое на Vercel добавь env variables в dashboard Vercel → Settings → Environment Variables
+// 3.npm run build && vercel deploy (или просто git push в репозиторий, подключенный к Vercel)
